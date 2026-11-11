@@ -36,6 +36,23 @@ use Camspiers\SilverStripe\FixtureGenerator\Generator;
 $yaml = Generator::generateYaml($dataObject);
 ```
 
+### Start from selected relations of the initial object
+
+Pass a relation name or array of names as the fourth argument to generate fixtures from those relations without including the initial object. Only those relations are read from the initial object; generation then follows the usual relation rules for the selected records. References back to the initial object are omitted.
+
+```php
+$yaml = Generator::generateYaml($page, null, Generator::RELATION_MODE_INCLUDE, ['ContentLayouts']);
+
+// Or, for a set of initial objects:
+$generator = new Generator(
+    new \Camspiers\SilverStripe\FixtureGenerator\Dumpers\Yaml(),
+    null,
+    Generator::RELATION_MODE_INCLUDE,
+    ['ContentLayouts']
+);
+$generator->process($pages);
+```
+
 ### Example with certain relations allowed
 
 ```php

@@ -7,6 +7,7 @@ use SilverStripe\Security\Member;
 use SilverStripe\Security\Group;
 use Camspiers\SilverStripe\FixtureGenerator\Dumpers\Yaml;
 use IteratorAggregate;
+use InvalidArgumentException;
 use SilverStripe\Assets\Image;
 use SilverStripe\CMS\Model\SiteTree;
 use SilverStripe\Control\Controller;
@@ -52,13 +53,15 @@ class Generator
     const RELATED_OBJECT_EXCLUDE = 2;
 
     private string $baseUrl = '';
+    private array $excludedInitialObjects = [];
 
     /**
      * @param DumperInterface $dumper    The objec to dump the output with
      * @param array           $relations An array of shell wildcard patterns
      * @param int             $mode      The mode the patterns should take, include vs. exclude
+     * @param string|array|null $initialProperties Relation name(s) to traverse on the initial objects instead of including them
      */
-    public function __construct(private readonly ?DumperInterface $dumper = null, private readonly ?array $relations = null, private $mode = self::RELATION_MODE_INCLUDE)
+    public function __construct(private readonly ?DumperInterface $dumper = null, private readonly ?array $relations = null, private $mode = self::RELATION_MODE_INCLUDE, private readonly string|array|null $initialProperties = null)
     {
     }
 
@@ -68,14 +71,16 @@ class Generator
      * @param DataObject $dataObject
      * @param array|null $relations
      * @param int $mode
+     * @param string|array|null $initialProperties
      * @return string
      */
     public static function generateYaml(
         DataObject $dataObject,
         array $relations = null,
-        $mode = self::RELATION_MODE_INCLUDE
+        $mode = self::RELATION_MODE_INCLUDE,
+        string|array|null $initialProperties = null
     ): string {
-        return (new self(new Yaml(), $relations, $mode))->process(
+        return (new self(new Yaml(), $relations, $mode, $initialProperties))->process(
             ArrayList::create([$dataObject])
         );
     }
@@ -87,15 +92,69 @@ class Generator
     public function process(IteratorAggregate $set)
     {
         $map = [];
-        foreach ($set as $dataObject) {
-            if (!$this->hasDataObject($dataObject, $map)) {
-                $map = $this->generateFromDataObject($dataObject, $map, true);
+        $initialObjects = iterator_to_array($set, false);
+        $this->excludedInitialObjects = [];
+
+        if ($this->initialProperties !== null) {
+            foreach ($initialObjects as $dataObject) {
+                $this->excludedInitialObjects[$this->objectKey($dataObject)] = true;
+            }
+        }
+
+        foreach ($initialObjects as $dataObject) {
+            if ($this->initialProperties === null) {
+                if (!$this->hasDataObject($dataObject, $map)) {
+                    $this->generateFromDataObject($dataObject, $map, true);
+                }
+                continue;
+            }
+
+            foreach ((array)$this->initialProperties as $propertyName) {
+                foreach ($this->getInitialPropertyObjects($dataObject, $propertyName) as $relatedObject) {
+                    if (!$this->isExcludedInitialObject($relatedObject)
+                        && $this->relatedObjectExists($relatedObject)
+                        && !$this->hasDataObject($relatedObject, $map)
+                    ) {
+                        $this->generateFromDataObject($relatedObject, $map);
+                    }
+                }
             }
         }
 
         $map = array_reverse($map, true);
 
         return $this->dumper->dump($this->orderMapByReferences($map));
+    }
+
+    private function getInitialPropertyObjects(DataObject $dataObject, string $propertyName): array
+    {
+        $relations = array_merge(
+            $dataObject->hasOne() ?: [],
+            $dataObject->hasMany() ?: [],
+            $dataObject->manyMany() ?: []
+        );
+        if (!array_key_exists($propertyName, $relations)
+            && !($propertyName === 'Children' && $dataObject->hasExtension(Hierarchy::class))
+        ) {
+            throw new InvalidArgumentException("Unknown relation $dataObject->ClassName.$propertyName");
+        }
+
+        $value = $dataObject->$propertyName();
+        if ($value instanceof DataObject) {
+            return [$value];
+        }
+
+        return $value instanceof IteratorAggregate ? iterator_to_array($value, false) : [];
+    }
+
+    private function objectKey(DataObject $dataObject): string
+    {
+        return $dataObject->ClassName . ':' . ($dataObject->ID ?: 'object-' . spl_object_id($dataObject));
+    }
+
+    private function isExcludedInitialObject(DataObject $dataObject): bool
+    {
+        return isset($this->excludedInitialObjects[$this->objectKey($dataObject)]);
     }
 
     /**
@@ -149,6 +208,10 @@ class Generator
                         continue;
                     }
 
+                    if ($this->isExcludedInitialObject($hasOne)) {
+                        continue;
+                    }
+
                     $relClassName = $hasOne->ClassName;
 
                     if ($this->isSkippedRelatedObject($hasOne)) {
@@ -192,6 +255,9 @@ class Generator
                     if ($items instanceof IteratorAggregate && count($items) > 0) {
                         // Loops of each dataobject
                         foreach ($items as $hasMany) {
+                            if ($this->isExcludedInitialObject($hasMany)) {
+                                continue;
+                            }
                             $relClassName = $hasMany->ClassName;
 
                             if ($this->isSkippedRelatedObject($hasMany)) {
@@ -227,6 +293,9 @@ class Generator
             if ($children = $dataObject->Children()) {
                 // Loops of each dataobject
                 foreach ($children as $child) {
+                    if ($this->isExcludedInitialObject($child)) {
+                        continue;
+                    }
                     $relClassName = $child->ClassName;
 
                     if ($this->isSkippedRelatedObject($child)) {
@@ -267,6 +336,9 @@ class Generator
                 }
 
                 foreach ($items as $manyMany) {
+                    if ($this->isExcludedInitialObject($manyMany)) {
+                        continue;
+                    }
                     if ($this->isSkippedRelatedObject($manyMany)) {
                         $this->reportSkippedRelation($className, $relName, $manyMany->ClassName);
                         continue;
@@ -391,7 +463,8 @@ class Generator
                 }
 
                 $image = $this->getImageByID((int)$attributes['id']);
-                if (!$image instanceof Image || !$this->relatedObjectExists($image)) {
+                if (!$image instanceof Image || $this->isExcludedInitialObject($image)
+                    || !$this->relatedObjectExists($image)) {
                     return $matches[0];
                 }
 

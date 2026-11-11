@@ -43,6 +43,18 @@ class GeneratorTest extends \PHPUnit_Framework_TestCase
             )
         );
     }
+    public function testSelectedInitialPropertiesExcludeInitialObjectAndBackRelations()
+    {
+        $generator = new Generator($this->dumperStub, null, Generator::RELATION_MODE_INCLUDE, 'ContentLayouts');
+        $result = $generator->process(new \SilverStripe\Model\List\ArrayList([
+            new \TestInitialPropertyDataObject(['ID' => 1, 'ClassName' => 'TestInitialPropertyDataObject', 'Test' => 'Page']),
+        ]));
+
+        $this->assertArrayNotHasKey('TestInitialPropertyDataObject', $result);
+        $this->assertArrayHasKey('Selected_2', $result['TestInitialRelatedDataObject']);
+        $this->assertArrayNotHasKey('Unselected_3', $result['TestInitialRelatedDataObject']);
+        $this->assertArrayNotHasKey('Page', $result['TestInitialRelatedDataObject']['Selected_2']);
+    }
     public function testGenerateYamlReturnsFixtureContentForDataObject()
     {
         $yaml = Generator::generateYaml(
