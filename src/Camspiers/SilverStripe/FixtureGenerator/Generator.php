@@ -76,7 +76,7 @@ class Generator
      */
     public static function generateYaml(
         DataObject $dataObject,
-        array $relations = null,
+        ?array $relations = null,
         $mode = self::RELATION_MODE_INCLUDE,
         string|array|null $initialProperties = null
     ): string {
@@ -810,7 +810,7 @@ class Generator
                 }
             }
 
-            return (boolean)$this->mode;
+            return (bool)$this->mode;
         }
     }
 }
